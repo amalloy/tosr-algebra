@@ -15,7 +15,7 @@ module Tosr.Algebra
     Suit (..)
   , suitsHighToLow
   , suitSymbol
-  , Shape
+  , Shape (..)
   , shapeLen
   , formatShape
   , allShapes
@@ -27,6 +27,8 @@ module Tosr.Algebra
   , shiftBid
   , formatBid
   , formatBidAscii
+  , parseLevel
+  , parseStrain
   , parseBid
   , nextRelay
 
@@ -35,8 +37,6 @@ module Tosr.Algebra
   , clueless
   , impossible
   , combine
-  , eitherK
-  , deny
   , fromPred
   , isImpossible
   , isExact
@@ -82,7 +82,8 @@ module Tosr.Algebra
   , flattenTrie
   ) where
 
-import Data.Char (isDigit, toUpper)
+import Control.Applicative (liftA2)
+import Data.Char (digitToInt, isDigit, toUpper)
 import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -106,22 +107,34 @@ suitSymbol Diamonds = "♦"
 suitSymbol Hearts   = "♥"
 suitSymbol Spades   = "♠"
 
--- | Exact hand shape as @(spades, hearts, diamonds, clubs)@, summing to 13.
-type Shape = (Int, Int, Int, Int)
+suitLetter :: Suit -> String
+suitLetter Clubs    = "C"
+suitLetter Diamonds = "D"
+suitLetter Hearts   = "H"
+suitLetter Spades   = "S"
+
+-- | Exact hand shape, with suit lengths summing to 13.
+data Shape = Shape
+  { shSpades   :: !Int
+  , shHearts   :: !Int
+  , shDiamonds :: !Int
+  , shClubs    :: !Int
+  }
+  deriving (Eq, Ord, Show)
 
 shapeLen :: Shape -> Suit -> Int
-shapeLen (s, _, _, _) Spades   = s
-shapeLen (_, h, _, _) Hearts   = h
-shapeLen (_, _, d, _) Diamonds = d
-shapeLen (_, _, _, c) Clubs    = c
+shapeLen sh Spades   = shSpades sh
+shapeLen sh Hearts   = shHearts sh
+shapeLen sh Diamonds = shDiamonds sh
+shapeLen sh Clubs    = shClubs sh
 
 formatShape :: Shape -> String
-formatShape (s, h, d, c) = intercalate "=" (map show [s, h, d, c])
+formatShape (Shape s h d c) = intercalate "=" (map show [s, h, d, c])
 
 -- | All 560 exact bridge shapes (@C(13+3, 3) = 560@).
 allShapes :: [Shape]
 allShapes =
-  [ (s, h, d, c)
+  [ Shape s h d c
   | s <- [0 .. 13]
   , h <- [0 .. 13 - s]
   , d <- [0 .. 13 - s - h]
@@ -135,14 +148,25 @@ universe = Set.fromList allShapes
 -- Bids and step arithmetic
 -- ---------------------------------------------------------------------------
 
-data Strain = C | D | H | S | NT
-  deriving (Eq, Ord, Enum, Bounded, Show)
+data Strain = Suited !Suit | Notrump
+  deriving (Eq, Ord, Show)
+
+instance Enum Strain where
+  fromEnum (Suited s) = fromEnum s
+  fromEnum Notrump    = 4
+
+  toEnum 4 = Notrump
+  toEnum n = Suited (toEnum n)
+
+instance Bounded Strain where
+  minBound = Suited Clubs
+  maxBound = Notrump
 
 data Bid = Bid
   { bidLevel  :: !Int
   , bidStrain :: !Strain
   }
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 bidIndex :: Bid -> Int
 bidIndex (Bid lvl st) = (lvl - 1) * 5 + fromEnum st
@@ -152,57 +176,58 @@ bidFromIndex idx
   | idx < 0 || idx > 34 = error ("Bid index out of range: " ++ show idx)
   | otherwise           = Bid (idx `div` 5 + 1) (toEnum (idx `mod` 5))
 
-instance Ord Bid where
-  compare a b = compare (bidIndex a) (bidIndex b)
-
 shiftBid :: Int -> Bid -> Bid
 shiftBid n b = bidFromIndex (bidIndex b + n)
 
 formatBid :: Bid -> String
-formatBid (Bid lvl st) = show lvl ++ sym st
-  where
-    sym C  = "♣"
-    sym D  = "♦"
-    sym H  = "♥"
-    sym S  = "♠"
-    sym NT = "NT"
+formatBid (Bid lvl (Suited s)) = show lvl ++ suitSymbol s
+formatBid (Bid lvl Notrump)    = show lvl ++ "NT"
 
 formatBidAscii :: Bid -> String
-formatBidAscii (Bid lvl st) = show lvl ++ show st
+formatBidAscii (Bid lvl (Suited s)) = show lvl ++ suitLetter s
+formatBidAscii (Bid lvl Notrump)    = show lvl ++ "NT"
+
+parseLevel :: Char -> Either String Int
+parseLevel d
+  | isDigit d && lvl >= 1 && lvl <= 7 = Right lvl
+  | otherwise = Left ("Invalid bid level: " ++ [d])
+  where
+    lvl = digitToInt d
+
+parseStrain :: String -> Either String Strain
+parseStrain raw =
+  case map toUpper raw of
+    "C"  -> Right (Suited Clubs)
+    "♣"  -> Right (Suited Clubs)
+    "D"  -> Right (Suited Diamonds)
+    "♦"  -> Right (Suited Diamonds)
+    "H"  -> Right (Suited Hearts)
+    "♥"  -> Right (Suited Hearts)
+    "S"  -> Right (Suited Spades)
+    "♠"  -> Right (Suited Spades)
+    "NT" -> Right Notrump
+    _    -> Left ("Invalid bid strain: " ++ raw)
 
 parseBid :: String -> Either String Bid
 parseBid raw =
-  case filter (/= ' ') (map toUpper raw) of
-    (d : rest)
-      | isDigit d ->
-          let lvl = read [d]
-           in if lvl < 1 || lvl > 7
-                then Left ("Invalid bid level: " ++ raw)
-                else case rest of
-                  "C"  -> Right (Bid lvl C)
-                  "♣"  -> Right (Bid lvl C)
-                  "D"  -> Right (Bid lvl D)
-                  "♦"  -> Right (Bid lvl D)
-                  "H"  -> Right (Bid lvl H)
-                  "♥"  -> Right (Bid lvl H)
-                  "S"  -> Right (Bid lvl S)
-                  "♠"  -> Right (Bid lvl S)
-                  "NT" -> Right (Bid lvl NT)
-                  "N"  -> Right (Bid lvl NT)
-                  _    -> Left ("Invalid bid strain: " ++ raw)
-    _ -> Left ("Cannot parse bid: " ++ raw)
+  case filter (/= ' ') raw of
+    (d : rest) -> liftA2 Bid (parseLevel d) (parseStrain rest)
+    []         -> Left ("Cannot parse bid: " ++ raw)
 
 -- | Opener's default cheapest relay after responder's bid.
--- Per Meta Rule 1: 3NT and 6NT are never relays (skip to 4C and 7C).
+-- Per Meta Rule 1: 3NT and 6NT are never relays (skip to 4♣ and 7♣).
+-- Note: the 4♦ signoff flag is a *non-relay* break used after shape is
+-- resolved (instead of asking controls), so it is outside the shape-showing
+-- relay tree modeled here.
 nextRelay :: Bid -> Bid
 nextRelay b =
   case shiftBid 1 b of
-    Bid 3 NT -> Bid 4 C
-    Bid 6 NT -> Bid 7 C
-    cand     -> cand
+    Bid 3 Notrump -> Bid 4 (Suited Clubs)
+    Bid 6 Notrump -> Bid 7 (Suited Clubs)
+    cand          -> cand
 
 -- ---------------------------------------------------------------------------
--- Knowledge algebra (Boolean algebra over the 560-shape universe)
+-- Knowledge algebra (finite-set semantics over the 560-shape universe)
 -- ---------------------------------------------------------------------------
 
 newtype Knowledge = Knowledge { unKnowledge :: Set Shape }
@@ -216,12 +241,6 @@ impossible = Knowledge Set.empty
 
 combine :: Knowledge -> Knowledge -> Knowledge
 combine (Knowledge a) (Knowledge b) = Knowledge (Set.intersection a b)
-
-eitherK :: Knowledge -> Knowledge -> Knowledge
-eitherK (Knowledge a) (Knowledge b) = Knowledge (Set.union a b)
-
-deny :: Knowledge -> Knowledge
-deny (Knowledge a) = Knowledge (Set.difference universe a)
 
 fromPred :: (Shape -> Bool) -> Knowledge
 fromPred p = Knowledge (Set.filter p universe)

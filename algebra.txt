@@ -194,54 +194,10 @@ shortage :: Shortage -> Knowledge
 -- Laws discovered during implementation (finite-set + Context + zoomTo model)
 -- ===========================================================================
 
--- 1. Grounding Knowledge as a Boolean algebra over the 560 exact shapes
---    (`Shape = (S, H, D, C)` with `S + H + D + C = 13`).
-either :: Knowledge -> Knowledge -> Knowledge
-deny   :: Knowledge -> Knowledge
-
-law: "knowledge/either/commutative"
-  forall (a :: Knowledge) (b :: Knowledge).
-  either a b = either b a
-
-law: "knowledge/either/associative"
-  forall (a :: Knowledge) (b :: Knowledge) (c :: Knowledge).
-  either (either a b) c = either a (either b c)
-
-law: "knowledge/either/impossible"
-  forall (a :: Knowledge).
-  either a impossible = a
-
-law: "knowledge/either/clueless"
-  forall (a :: Knowledge).
-  either a clueless = clueless
-
-law: "knowledge/either/redundant"
-  forall (a :: Knowledge).
-  either a a = a
-
-law: "knowledge/deny/involution"
-  forall (a :: Knowledge).
-  deny (deny a) = a
-
-law: "knowledge/deny/complement-and"
-  forall (a :: Knowledge).
-  combine a (deny a) = impossible
-
-law: "knowledge/deny/complement-or"
-  forall (a :: Knowledge).
-  either a (deny a) = clueless
-
-law: "knowledge/demorgan/combine"
-  forall (a :: Knowledge) (b :: Knowledge).
-  deny (combine a b) = either (deny a) (deny b)
-
-law: "knowledge/demorgan/either"
-  forall (a :: Knowledge) (b :: Knowledge).
-  deny (either a b) = combine (deny a) (deny b)
-
-law: "knowledge/distributive"
-  forall (a :: Knowledge) (b :: Knowledge) (c :: Knowledge).
-  combine a (either b c) = either (combine a b) (combine a c)
+-- 1. Grounding Knowledge in the finite set of 560 exact shapes
+--    (`Shape = { spades, hearts, diamonds, clubs }`, summing to 13).
+--    The combine / clueless / impossible / redundant laws above all hold
+--    by construction under set intersection.
 
 -- 2. Context-dependent predicates (the key to Symmetric Relay reuse)
 --    `shown` lists suits already identified in semantic role order
