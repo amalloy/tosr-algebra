@@ -189,3 +189,108 @@ hasSuit :: Suit -> Knowledge
 data Shortage
 high, low, even, middle :: Shortage
 shortage :: Shortage -> Knowledge
+
+-- ===========================================================================
+-- Laws discovered during implementation (finite-set + Context + zoomTo model)
+-- ===========================================================================
+
+-- 1. Grounding Knowledge as a Boolean algebra over the 560 exact shapes
+--    (`Shape = (S, H, D, C)` with `S + H + D + C = 13`).
+either :: Knowledge -> Knowledge -> Knowledge
+deny   :: Knowledge -> Knowledge
+
+law: "knowledge/either/commutative"
+  forall (a :: Knowledge) (b :: Knowledge).
+  either a b = either b a
+
+law: "knowledge/either/associative"
+  forall (a :: Knowledge) (b :: Knowledge) (c :: Knowledge).
+  either (either a b) c = either a (either b c)
+
+law: "knowledge/either/impossible"
+  forall (a :: Knowledge).
+  either a impossible = a
+
+law: "knowledge/either/clueless"
+  forall (a :: Knowledge).
+  either a clueless = clueless
+
+law: "knowledge/either/redundant"
+  forall (a :: Knowledge).
+  either a a = a
+
+law: "knowledge/deny/involution"
+  forall (a :: Knowledge).
+  deny (deny a) = a
+
+law: "knowledge/deny/complement-and"
+  forall (a :: Knowledge).
+  combine a (deny a) = impossible
+
+law: "knowledge/deny/complement-or"
+  forall (a :: Knowledge).
+  either a (deny a) = clueless
+
+law: "knowledge/demorgan/combine"
+  forall (a :: Knowledge) (b :: Knowledge).
+  deny (combine a b) = either (deny a) (deny b)
+
+law: "knowledge/demorgan/either"
+  forall (a :: Knowledge) (b :: Knowledge).
+  deny (either a b) = combine (deny a) (deny b)
+
+law: "knowledge/distributive"
+  forall (a :: Knowledge) (b :: Knowledge) (c :: Knowledge).
+  combine a (either b c) = either (combine a b) (combine a c)
+
+-- 2. Context-dependent predicates (the key to Symmetric Relay reuse)
+--    `shown` lists suits already identified in semantic role order
+--    (e.g. for a reverser 1H-1S-2C-2D-2H, shown = [Diamonds, Spades]).
+--    `unshown` is always the remaining suits ordered high-to-low.
+data Context
+unshown :: Context -> [Suit]
+
+law: "context/unshown-partition"
+  forall (ctx :: Context) (s :: Suit).
+  elem s (shown ctx) /= elem s (unshown ctx)
+
+-- 3. Opener relay rule (Meta rule 1: 3NT and 6NT are never relays)
+nextRelay :: Bid -> Bid
+
+law: "relay/skip-3nt"
+  nextRelay 3S = 4C
+
+law: "relay/skip-6nt"
+  nextRelay 6S = 7C
+
+law: "relay/monotonic"
+  forall (b :: Bid).
+  nextRelay b > b
+
+-- 4. zoomTo semantics: step-indexed choice without an intermediate relay
+--    The head predicate(s) MUST NOT leak into the zoomed fallback.
+law: "zoomTo/step-offset"
+  forall (xs :: [RelaySystem]) (fallback :: RelaySystem) (start :: Bid).
+  steps (zoomTo (options xs) fallback) start
+    = zip [start ..] xs ++ steps fallback (shift (length xs) start)
+
+law: "zoomTo/no-context-leak"
+  forall (k :: Knowledge) (body :: RelaySystem) (fallback :: RelaySystem).
+  meaning (zoomTo (tell k `then` body) fallback) bids
+    -- when `bids` takes the fallback path, `k` is NOT intersected into it!
+    = meaning fallback bids
+
+law: "zoomTo/disjoint-branches"
+  forall (sys :: RelaySystem) (sh :: Shape).
+  length (encode sys sh) <= 1
+
+-- 5. Trie representation law (lossless compression of expanded auctions)
+--    `toTrie` merges shared auction prefixes so every bid's meaning is stored
+--    exactly once; `flattenTrie` recovers the exact set of terminal outcomes.
+toTrie      :: [AuctionOutcome] -> AuctionTrie
+flattenTrie :: AuctionTrie -> [AuctionOutcome]
+
+law: "trie/roundtrip"
+  forall (sys :: RelaySystem).
+  sort (flattenTrie (toTrie (expand sys))) = sort (expand sys)
+

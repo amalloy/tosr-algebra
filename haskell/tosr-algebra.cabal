@@ -1,0 +1,39 @@
+cabal-version:      3.0
+name:               tosr-algebra
+version:            0.1.0.0
+synopsis:           Algebra-driven design for bridge relay systems (TOSR strong 1C positives)
+license:            MIT
+author:             Alan Malloy
+maintainer:         alan@malloys.org
+build-type:         Simple
+
+common warnings
+    ghc-options: -Wall
+
+library
+    import:           warnings
+    exposed-modules:  Tosr.Algebra
+                      Tosr.System
+                      Tosr.Render
+    build-depends:    base >= 4.17 && < 5
+                    , containers >= 0.6 && < 0.9
+    hs-source-dirs:   src
+    default-language: GHC2021
+
+executable tosr-trainer
+    import:           warnings
+    main-is:          Main.hs
+    build-depends:    base >= 4.17 && < 5
+                    , tosr-algebra
+    hs-source-dirs:   app
+    default-language: GHC2021
+
+test-suite tosr-algebra-test
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    main-is:          Spec.hs
+    build-depends:    base >= 4.17 && < 5
+                    , containers >= 0.6 && < 0.9
+                    , tosr-algebra
+    hs-source-dirs:   test
+    default-language: GHC2021
