@@ -372,14 +372,14 @@ def _two_suiter_shape_tree() -> RelayNode:
 def _long_legged_exact_shapes(short_idx: int) -> RelayNode:
     """Exact shapes for 5+/5+ hands after shortness (high or low) is known.
 
-    Per page 8 of Michael's writeup:
+    We show high shortage first, and high length last, so that if you have
+    to go as far as 6=5=0=2 it's more likely you have a major and wanted to
+    bypass 3nt anyway.
+
     - Step 0: 5521
     - Step 1: 5530
-    - Step 2: 6520 (higher suit 6)
-    - Step 3: 5620 (lower suit 6)
-    - Step 4: 6610
-    - Step 5: 7510 (higher suit 7)
-    - Step 6: 5710 (lower suit 7)
+    - Step 2: 5620 (lower suit 6)
+    - Step 3: 6520 (higher suit 6)
     """
 
     def _pat(hi_len: int, lo_len: int, other_len: int, short_len: int, desc: str) -> RelayNode:
@@ -401,11 +401,8 @@ def _long_legged_exact_shapes(short_idx: int) -> RelayNode:
     return options(
         _pat(5, 5, 2, 1, "5521"),
         _pat(5, 5, 3, 0, "5530"),
-        _pat(6, 5, 2, 0, "6520 (higher suit 6)"),
         _pat(5, 6, 2, 0, "5620 (lower suit 6)"),
-        _pat(6, 6, 1, 0, "6610"),
-        _pat(7, 5, 1, 0, "7510 (higher suit 7)"),
-        _pat(5, 7, 1, 0, "5710 (lower suit 7)"),
+        _pat(6, 5, 2, 0, "6520 (higher suit 6)"),
     )
 
 
@@ -548,7 +545,12 @@ def _two_suiter_no_reverser_tree(hi: Suit, lo: Suit) -> RelayNode:
 
 
 def _three_suiter_exact_shapes(short_idx: int) -> RelayNode:
-    """Step 0: 4441; Step 1: 5440 (high shown); Step 2: 4540 (low shown); Step 3+: 4450 (other unshown)."""
+    """High length last:
+
+    - Step 0: 4441
+    - Step 1: 4450 (low length)
+    - Step 2: 4540 (middle length)
+    - Step 3+: 5440 (high length)."""
 
     def _4441(ctx: Context) -> Knowledge:
         short_s = ctx.unshown[short_idx]
@@ -560,25 +562,28 @@ def _three_suiter_exact_shapes(short_idx: int) -> RelayNode:
     def _5440(long_kind: str, desc: str) -> RelayNode:
         def _pred(ctx: Context) -> Knowledge:
             short_s = ctx.unshown[short_idx]
-            if long_kind == "hi_shown":
-                long_s = ctx.shown[0]
-            elif long_kind == "lo_shown":
-                long_s = ctx.shown[1]
+            long_suits = tuple(suit for suit in SUITS_HIGH_TO_LOW if suit != short_s)
+            if long_kind == "high":
+                long_s = long_suits[0]
+            elif long_kind == "middle":
+                long_s = long_suits[1]
+            elif long_kind == "low":
+                long_s = long_suits[2]
             else:
-                long_s = ctx.unshown[1 - short_idx]
+                raise ValueError("Unknown long suit type " + long_kind)
             return from_pred(
                 lambda sh: shape_len(sh, short_s) == 0
                 and shape_len(sh, long_s) == 5
                 and all(shape_len(sh, s) == 4 for s in Suit if s not in (short_s, long_s))
             )
 
-        return tell(desc, _pred, is_zoom_controls=(long_kind == "other_unshown"))
+        return tell(desc, _pred, is_zoom_controls=(long_kind == "hi_shown"))
 
     return options(
         tell("4441", _4441),
-        _5440("hi_shown", "5440 (higher shown suit 5)"),
-        _5440("lo_shown", "5440 (lower shown suit 5)"),
-        _5440("other_unshown", "5440 (other unshown suit 5)"),
+        _5440("low", "5440 (lowest suit 5)"),
+        _5440("middle", "5440 (middle suit 5)"),
+        _5440("high", "5440 (highest suit 5)"),
     )
 
 

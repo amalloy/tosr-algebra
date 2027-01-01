@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unittest
 
+from itertools import combinations
+
 from tosr.algebra import (
     CLUELESS,
     IMPOSSIBLE,
@@ -108,11 +110,12 @@ class TestTosrSystem(unittest.TestCase):
             )
             self.fail(f"Found {len(overlaps)} overlapping shapes:\n{details}")
 
-    def test_unrepresentable_are_only_8plus_7411_and_7600(self) -> None:
+    def test_unrepresentable_are_only_8plus_12plus_and_7411(self) -> None:
         unrep = self.index.unrepresentable_shapes()
         unexpected = [
             sh for sh in unrep
             if max(sh) < 8
+            and max (x + y for (x, y) in combinations(sh, 2)) < 12
             and sorted(sh, reverse=True) not in ([7, 4, 1, 1], [7, 6, 0, 0])
         ]
         if unexpected:
@@ -165,13 +168,13 @@ class TestTosrSystem(unittest.TestCase):
             ((5, 4, 3, 1), "1C-1H-1S-1NT-2C-3D"),
             # 3-suiters (pages 8-9)
             ((4, 4, 4, 1), "1C-1H-1S-1NT-2C-2D-2H-2NT"),
-            ((5, 4, 4, 0), "1C-1H-1S-1NT-2C-2D-2H-3C"),
+            ((4, 4, 5, 0), "1C-1H-1S-1NT-2C-2D-2H-3C"),
             ((4, 5, 4, 0), "1C-1H-1S-1NT-2C-2D-2H-3D"),
-            ((4, 4, 5, 0), "1C-1H-1S-1NT-2C-2D-2H-3H"),
+            ((5, 4, 4, 0), "1C-1H-1S-1NT-2C-2D-2H-3H"),
             ((4, 4, 1, 4), "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3C"),
-            ((5, 4, 0, 4), "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3D"),
+            ((4, 4, 0, 5), "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3D"),
             ((4, 5, 0, 4), "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3H"),
-            ((4, 4, 0, 5), "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3S"),
+            ((5, 4, 0, 4), "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3S"),
         ]
         for shape, expected_auction in cases:
             with self.subTest(shape=shape, expected=expected_auction):
