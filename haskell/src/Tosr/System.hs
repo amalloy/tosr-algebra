@@ -7,16 +7,16 @@ module Tosr.System
   ( tosrSystem
   ) where
 
-import Data.List (sortBy)
+import Data.List (sort, sortBy)
 import Data.Ord (Down (..), comparing)
 import Tosr.Algebra
 
 -- ---------------------------------------------------------------------------
--- Hand-shape predicates
+-- Hand-shape helpers
 -- ---------------------------------------------------------------------------
 
 sortedLens :: Shape -> [Int]
-sortedLens (s, h, d, c) = sortBy (comparing Down) [s, h, d, c]
+sortedLens (Shape s h d c) = sortBy (comparing Down) [s, h, d, c]
 
 isBalanced :: Shape -> Bool
 isBalanced sh = sortedLens sh `elem` [[4, 4, 3, 2], [4, 3, 3, 3]]
@@ -42,11 +42,11 @@ is2SuitedPair s1 s2 sh =
 
 isBothMajors3Suiter :: Shape -> Bool
 isBothMajors3Suiter sh =
-  is3Suited sh && shapeLen sh Spades >= 4 && shapeLen sh Hearts >= 4
+  is3Suited sh && shSpades sh >= 4 && shHearts sh >= 4
 
 isBothMinors3Suiter :: Shape -> Bool
 isBothMinors3Suiter sh =
-  is3Suited sh && shapeLen sh Diamonds >= 4 && shapeLen sh Clubs >= 4
+  is3Suited sh && shDiamonds sh >= 4 && shClubs sh >= 4
 
 isReverser :: Suit -> Suit -> Shape -> Bool
 isReverser hi lo sh =
@@ -63,46 +63,72 @@ isLongLegged s1 s2 sh =
 skipRelay :: RelaySystem -> RelaySystem
 skipRelay rs = rs { rsSkipRelay = True }
 
+withShown :: Context -> (Suit -> a) -> a
+withShown ctx f =
+  case ctxShown ctx of
+    (p : _) -> f p
+    []      -> error "Expected at least 1 shown suit in Context"
+
+withShown2 :: Context -> (Suit -> Suit -> a) -> a
+withShown2 ctx f =
+  case ctxShown ctx of
+    (p : s : _) -> f p s
+    _           -> error "Expected at least 2 shown suits in Context"
+
+withUnshown2 :: Context -> (Suit -> Suit -> a) -> a
+withUnshown2 ctx f =
+  case unshown ctx of
+    (u0 : u1 : _) -> f u0 u1
+    _             -> error "Expected at least 2 unshown suits in Context"
+
+withUnshown3 :: Context -> (Suit -> Suit -> Suit -> a) -> a
+withUnshown3 ctx f =
+  case unshown ctx of
+    (u0 : u1 : u2 : _) -> f u0 u1 u2
+    _                  -> error "Expected 3 unshown suits in Context"
+
 -- ---------------------------------------------------------------------------
 -- Parameterized 1-suiter sub-tree
 -- ---------------------------------------------------------------------------
 
-oneSuiterPattern :: Int -> Int -> String -> RelaySystem
-oneSuiterPattern patCode shortIdx desc =
-  tell desc mkPred Nothing [] note (patCode == 70)
+data OneSuiterPat = P5332 | P6331 | P7321 | P7330
+  deriving (Eq)
+
+oneSuiterPattern :: OneSuiterPat -> Int -> String -> RelaySystem
+oneSuiterPattern pat shortIdx desc =
+  tell desc mkPred Nothing [] note (pat == P7330)
   where
-    note = if patCode == 71 then "Ambiguous 3-2 vs 2-3 in remaining suits" else ""
+    note = if pat == P7321 then "Ambiguous 3-2 vs 2-3 in remaining suits" else ""
     mkPred ctx =
-      let p      = head (ctxShown ctx)
-          un     = unshown ctx
-          shortS = un !! shortIdx
-       in fromPred $ \sh ->
-            case patCode of
-              5 ->
-                shapeLen sh p == 5
-                  && shapeLen sh shortS == 2
-                  && all (\s -> s == shortS || shapeLen sh s == 3) un
-              6 ->
-                shapeLen sh p == 6
-                  && shapeLen sh shortS == 1
-                  && all (\s -> s == shortS || shapeLen sh s == 3) un
-              70 ->
-                shapeLen sh p == 7
-                  && shapeLen sh shortS == 0
-                  && all (\s -> s == shortS || shapeLen sh s == 3) un
-              71 ->
-                shapeLen sh p == 7
-                  && shapeLen sh shortS == 1
-                  && sortBy compare [shapeLen sh s | s <- un, s /= shortS] == [2, 3]
-              _ -> error ("Unknown 1-suiter pattern code: " ++ show patCode)
+      withShown ctx $ \p ->
+        let un     = unshown ctx
+            shortS = un !! shortIdx
+         in shapePred $ \sh ->
+              case pat of
+                P5332 ->
+                  shapeLen sh p == 5
+                    && shapeLen sh shortS == 2
+                    && all (\s -> s == shortS || shapeLen sh s == 3) un
+                P6331 ->
+                  shapeLen sh p == 6
+                    && shapeLen sh shortS == 1
+                    && all (\s -> s == shortS || shapeLen sh s == 3) un
+                P7330 ->
+                  shapeLen sh p == 7
+                    && shapeLen sh shortS == 0
+                    && all (\s -> s == shortS || shapeLen sh s == 3) un
+                P7321 ->
+                  shapeLen sh p == 7
+                    && shapeLen sh shortS == 1
+                    && sort [shapeLen sh s | s <- un, s /= shortS] == [2, 3]
 
 oneSuiterExactShapes :: Int -> RelaySystem
 oneSuiterExactShapes shortIdx =
   options
-    [ oneSuiterPattern 5 shortIdx "5332"
-    , oneSuiterPattern 6 shortIdx "6331"
-    , oneSuiterPattern 71 shortIdx "7(32)1"
-    , oneSuiterPattern 70 shortIdx "7330"
+    [ oneSuiterPattern P5332 shortIdx "5332"
+    , oneSuiterPattern P6331 shortIdx "6331"
+    , oneSuiterPattern P7321 shortIdx "7(32)1"
+    , oneSuiterPattern P7330 shortIdx "7330"
     ]
 
 oneSuiter6322 :: RelaySystem
@@ -113,16 +139,15 @@ oneSuiter6322 =
     , mk 0 "6322 (high 3-card suit)" False
     ]
   where
-    mk unIdx desc zc =
-      tell desc (mkPred unIdx) Nothing [] "" zc
+    mk unIdx desc zc = tell desc (mkPred unIdx) Nothing [] "" zc
     mkPred unIdx ctx =
-      let p      = head (ctxShown ctx)
-          un     = unshown ctx
-          threeS = un !! unIdx
-       in fromPred $ \sh ->
-            shapeLen sh p == 6
-              && shapeLen sh threeS == 3
-              && all (\s -> s == threeS || shapeLen sh s == 2) un
+      withShown ctx $ \p ->
+        let un     = unshown ctx
+            threeS = un !! unIdx
+         in shapePred $ \sh ->
+              shapeLen sh p == 6
+                && shapeLen sh threeS == 3
+                && all (\s -> s == threeS || shapeLen sh s == 2) un
 
 oneSuiterTree :: RelaySystem
 oneSuiterTree =
@@ -142,35 +167,35 @@ oneSuiterTree =
     )
   where
     is7222 ctx =
-      let p = head (ctxShown ctx)
-          un = unshown ctx
-       in fromPred (\sh -> shapeLen sh p == 7 && all (\s -> shapeLen sh s == 2) un)
+      withShown ctx $ \p ->
+        let un = unshown ctx
+         in shapePred (\sh -> shapeLen sh p == 7 && all (\s -> shapeLen sh s == 2) un)
     highShort ctx =
-      let p = head (ctxShown ctx)
-          [u0, u1, u2] = unshown ctx
-       in fromPred $ \sh ->
+      withShown ctx $ \p ->
+        withUnshown3 ctx $ \u0 u1 u2 ->
+          shapePred $ \sh ->
             is1SuitedWith p sh
               && ( (shapeLen sh u0 < shapeLen sh u1 && shapeLen sh u0 < shapeLen sh u2)
                      || (shapeLen sh p == 7 && all (\s -> shapeLen sh s == 2) [u0, u1, u2])
                  )
     midShort ctx =
-      let p = head (ctxShown ctx)
-          [u0, u1, u2] = unshown ctx
-       in fromPred $ \sh ->
+      withShown ctx $ \p ->
+        withUnshown3 ctx $ \u0 u1 u2 ->
+          shapePred $ \sh ->
             is1SuitedWith p sh
               && shapeLen sh u1 < shapeLen sh u0
               && shapeLen sh u1 < shapeLen sh u2
     evenShort ctx =
-      let p = head (ctxShown ctx)
-          un = unshown ctx
-       in fromPred $ \sh ->
-            is1SuitedWith p sh
-              && shapeLen sh p == 6
-              && sortBy compare (map (shapeLen sh) un) == [2, 2, 3]
+      withShown ctx $ \p ->
+        let un = unshown ctx
+         in shapePred $ \sh ->
+              is1SuitedWith p sh
+                && shapeLen sh p == 6
+                && sort (map (shapeLen sh) un) == [2, 2, 3]
     lowShort ctx =
-      let p = head (ctxShown ctx)
-          [u0, u1, u2] = unshown ctx
-       in fromPred $ \sh ->
+      withShown ctx $ \p ->
+        withUnshown3 ctx $ \u0 u1 u2 ->
+          shapePred $ \sh ->
             is1SuitedWith p sh
               && shapeLen sh u2 < shapeLen sh u0
               && shapeLen sh u2 < shapeLen sh u1
@@ -191,15 +216,15 @@ twoSuiterExactShapes shortIdx =
     pat pLen sLen otherLen shortLen desc =
       tell desc (mkPred pLen sLen otherLen shortLen) Nothing [] "" (pLen == 7)
     mkPred pLen sLen otherLen shortLen ctx =
-      let [p, sec] = ctxShown ctx
-          un       = unshown ctx
-          shortS   = un !! shortIdx
-          otherS   = un !! (1 - shortIdx)
-       in fromPred $ \sh ->
-            shapeLen sh p == pLen
-              && shapeLen sh sec == sLen
-              && shapeLen sh otherS == otherLen
-              && shapeLen sh shortS == shortLen
+      withShown2 ctx $ \p sec ->
+        let un     = unshown ctx
+            shortS = un !! shortIdx
+            otherS = un !! (1 - shortIdx)
+         in shapePred $ \sh ->
+              shapeLen sh p == pLen
+                && shapeLen sh sec == sLen
+                && shapeLen sh otherS == otherLen
+                && shapeLen sh shortS == shortLen
 
 twoSuiterShapeTree :: RelaySystem
 twoSuiterShapeTree =
@@ -216,25 +241,25 @@ twoSuiterShapeTree =
     )
   where
     highShort ctx =
-      let [p, sec] = ctxShown ctx
-          u0 = head (unshown ctx)
-       in fromPred $ \sh ->
+      withShown2 ctx $ \p sec ->
+        withUnshown2 ctx $ \u0 _ ->
+          shapePred $ \sh ->
             shapeLen sh p >= 5
               && shapeLen sh sec == 4
               && shapeLen sh u0 <= 1
               && sortedLens sh /= [7, 4, 1, 1]
     even5422 ctx =
-      let [p, sec] = ctxShown ctx
-          [u0, u1] = unshown ctx
-       in fromPred $ \sh ->
+      withShown2 ctx $ \p sec ->
+        withUnshown2 ctx $ \u0 u1 ->
+          shapePred $ \sh ->
             shapeLen sh p == 5
               && shapeLen sh sec == 4
               && shapeLen sh u0 == 2
               && shapeLen sh u1 == 2
     lowShort ctx =
-      let [p, sec] = ctxShown ctx
-          u1 = unshown ctx !! 1
-       in fromPred $ \sh ->
+      withShown2 ctx $ \p sec ->
+        withUnshown2 ctx $ \_ u1 ->
+          shapePred $ \sh ->
             shapeLen sh p >= 5
               && shapeLen sh sec == 4
               && shapeLen sh u1 <= 1
@@ -255,16 +280,16 @@ longLeggedExactShapes shortIdx =
     pat hiL loL otherL shortL desc =
       tell desc (mkPred hiL loL otherL shortL) Nothing [] "" (hiL == 5 && loL == 7)
     mkPred hiL loL otherL shortL ctx =
-      let [s1, s2] = ctxShown ctx
-          (hiS, loS) = if s1 > s2 then (s1, s2) else (s2, s1)
-          un       = unshown ctx
-          shortS   = un !! shortIdx
-          otherS   = un !! (1 - shortIdx)
-       in fromPred $ \sh ->
-            shapeLen sh hiS == hiL
-              && shapeLen sh loS == loL
-              && shapeLen sh otherS == otherL
-              && shapeLen sh shortS == shortL
+      withShown2 ctx $ \s1 s2 ->
+        let (hiS, loS) = if s1 > s2 then (s1, s2) else (s2, s1)
+            un         = unshown ctx
+            shortS     = un !! shortIdx
+            otherS     = un !! (1 - shortIdx)
+         in shapePred $ \sh ->
+              shapeLen sh hiS == hiL
+                && shapeLen sh loS == loL
+                && shapeLen sh otherS == otherL
+                && shapeLen sh shortS == shortL
 
 longLeggedTree :: RelaySystem
 longLeggedTree =
@@ -286,43 +311,42 @@ longLeggedTree =
     )
   where
     highShort ctx =
-      let [s1, s2] = ctxShown ctx
-          [u0, u1] = unshown ctx
-       in fromPred $ \sh ->
+      withShown2 ctx $ \s1 s2 ->
+        withUnshown2 ctx $ \u0 u1 ->
+          shapePred $ \sh ->
             isLongLegged s1 s2 sh
               && shapeLen sh u0 <= 1
               && not (shapeLen sh u0 == 1 && shapeLen sh u1 == 1)
     even11 ctx =
-      let [s1, s2] = ctxShown ctx
-          [u0, u1] = unshown ctx
-       in fromPred $ \sh ->
+      withShown2 ctx $ \s1 s2 ->
+        withUnshown2 ctx $ \u0 u1 ->
+          shapePred $ \sh ->
             isLongLegged s1 s2 sh && shapeLen sh u0 == 1 && shapeLen sh u1 == 1
     lowShort ctx =
-      let [s1, s2] = ctxShown ctx
-          [u0, u1] = unshown ctx
-       in fromPred $ \sh ->
+      withShown2 ctx $ \s1 s2 ->
+        withUnshown2 ctx $ \u0 u1 ->
+          shapePred $ \sh ->
             isLongLegged s1 s2 sh
               && shapeLen sh u1 <= 1
               && not (shapeLen sh u0 == 1 && shapeLen sh u1 == 1)
-    pat6511 hiLonger desc =
-      tell desc (mk6511 hiLonger) Nothing [] "" (not hiLonger)
+    pat6511 hiLonger desc = tell desc (mk6511 hiLonger) Nothing [] "" (not hiLonger)
     mk6511 hiLonger ctx =
-      let [s1, s2] = ctxShown ctx
-          (hiS, loS) = if s1 > s2 then (s1, s2) else (s2, s1)
-          [u0, u1] = unshown ctx
-          (hiL, loL) = if hiLonger then (6, 5) else (5, 6)
-       in fromPred $ \sh ->
-            shapeLen sh hiS == hiL
-              && shapeLen sh loS == loL
-              && shapeLen sh u0 == 1
-              && shapeLen sh u1 == 1
+      withShown2 ctx $ \s1 s2 ->
+        withUnshown2 ctx $ \u0 u1 ->
+          let (hiS, loS) = if s1 > s2 then (s1, s2) else (s2, s1)
+              (hiL, loL) = if hiLonger then (6, 5) else (5, 6)
+           in shapePred $ \sh ->
+                shapeLen sh hiS == hiL
+                  && shapeLen sh loS == loL
+                  && shapeLen sh u0 == 1
+                  && shapeLen sh u1 == 1
 
 twoSuiterTypeTree :: Suit -> Suit -> RelaySystem
 twoSuiterTypeTree hi lo =
   zoomTo
     ( options
         [ then_ ( tell ("reverser (5+" ++ suitSymbol lo ++ ", 4" ++ suitSymbol hi ++ ")")
-                       (const (fromPred (isReverser hi lo)))
+                       (const (shapePred (isReverser hi lo)))
                        (Just (const [lo, hi]))
                        ["2-suiter", "reverser"]
                        ""
@@ -330,7 +354,7 @@ twoSuiterTypeTree hi lo =
                 )
                 twoSuiterShapeTree
         , then_ ( tell ("long-legged (5+" ++ suitSymbol hi ++ ", 5+" ++ suitSymbol lo ++ ")")
-                       (const (fromPred (isLongLegged hi lo)))
+                       (const (shapePred (isLongLegged hi lo)))
                        (Just (const [hi, lo]))
                        ["2-suiter", "long_legged"]
                        ""
@@ -341,7 +365,7 @@ twoSuiterTypeTree hi lo =
     )
     ( skipRelay $
         then_ ( tell ("normal (5+" ++ suitSymbol hi ++ ", 4" ++ suitSymbol lo ++ ")")
-                     (const (fromPred (isNormal2Suiter hi lo)))
+                     (const (shapePred (isNormal2Suiter hi lo)))
                      (Just (const [hi, lo]))
                      ["2-suiter", "normal"]
                      ""
@@ -354,7 +378,7 @@ twoSuiterNoReverserTree :: Suit -> Suit -> RelaySystem
 twoSuiterNoReverserTree hi lo =
   zoomTo
     ( then_ ( tell ("long-legged (5+" ++ suitSymbol hi ++ ", 5+" ++ suitSymbol lo ++ ")")
-                   (const (fromPred (isLongLegged hi lo)))
+                   (const (shapePred (isLongLegged hi lo)))
                    (Just (const [hi, lo]))
                    ["2-suiter", "long_legged"]
                    ""
@@ -364,7 +388,7 @@ twoSuiterNoReverserTree hi lo =
     )
     ( skipRelay $
         then_ ( tell ("normal (5+" ++ suitSymbol hi ++ ", 4" ++ suitSymbol lo ++ ")")
-                     (const (fromPred (isNormal2Suiter hi lo)))
+                     (const (shapePred (isNormal2Suiter hi lo)))
                      (Just (const [hi, lo]))
                      ["2-suiter", "normal"]
                      ""
@@ -377,34 +401,36 @@ twoSuiterNoReverserTree hi lo =
 -- Parameterized 3-suiter sub-tree (4441 and 5440)
 -- ---------------------------------------------------------------------------
 
+data FiveSuitChoice = HiShown | LoShown | OtherUnshown
+
 threeSuiterExactShapes :: Int -> RelaySystem
 threeSuiterExactShapes shortIdx =
   options
     [ tell_ "4441" mk4441
-    , mk5440 0 "5440 (higher shown suit 5)" False
-    , mk5440 1 "5440 (lower shown suit 5)" False
-    , mk5440 2 "5440 (other unshown suit 5)" True
+    , mk5440 HiShown "5440 (higher shown suit 5)" False
+    , mk5440 LoShown "5440 (lower shown suit 5)" False
+    , mk5440 OtherUnshown "5440 (other unshown suit 5)" True
     ]
   where
     mk4441 ctx =
       let shortS = unshown ctx !! shortIdx
-       in fromPred $ \sh ->
+       in shapePred $ \sh ->
             shapeLen sh shortS == 1
               && all (\s -> s == shortS || shapeLen sh s == 4) [minBound .. maxBound]
-    mk5440 kind desc zc =
-      tell desc (pred5440 kind) Nothing [] "" zc
+    mk5440 kind desc zc = tell desc (pred5440 kind) Nothing [] "" zc
     pred5440 kind ctx =
-      let un     = unshown ctx
-          shortS = un !! shortIdx
-          longS  =
-            case kind of
-              0 -> head (ctxShown ctx)
-              1 -> ctxShown ctx !! 1
-              _ -> un !! (1 - shortIdx)
-       in fromPred $ \sh ->
-            shapeLen sh shortS == 0
-              && shapeLen sh longS == 5
-              && all (\s -> s == shortS || s == longS || shapeLen sh s == 4) [minBound .. maxBound]
+      withShown2 ctx $ \sHi sLo ->
+        let un     = unshown ctx
+            shortS = un !! shortIdx
+            longS  =
+              case kind of
+                HiShown      -> sHi
+                LoShown      -> sLo
+                OtherUnshown -> un !! (1 - shortIdx)
+         in shapePred $ \sh ->
+              shapeLen sh shortS == 0
+                && shapeLen sh longS == 5
+                && all (\s -> s == shortS || s == longS || shapeLen sh s == 4) [minBound .. maxBound]
 
 threeSuiterTree :: RelaySystem
 threeSuiterTree =
@@ -419,7 +445,7 @@ threeSuiterTree =
   where
     mkShort idx ctx =
       let shortS = unshown ctx !! idx
-       in fromPred $ \sh ->
+       in shapePred $ \sh ->
             is3Suited sh
               && shapeLen sh shortS <= 1
               && all (\s -> shapeLen sh s >= 4) (ctxShown ctx)
@@ -431,45 +457,45 @@ threeSuiterTree =
 is4432SameColor :: Shape -> Bool
 is4432SameColor sh =
   sortedLens sh == [4, 4, 3, 2]
-    && ( (shapeLen sh Spades == 4 && shapeLen sh Clubs == 4)
-           || (shapeLen sh Hearts == 4 && shapeLen sh Diamonds == 4)
+    && ( (shSpades sh == 4 && shClubs sh == 4)
+           || (shHearts sh == 4 && shDiamonds sh == 4)
        )
 
 is4432SameRank :: Shape -> Bool
 is4432SameRank sh =
   sortedLens sh == [4, 4, 3, 2]
-    && ( (shapeLen sh Spades == 4 && shapeLen sh Hearts == 4)
-           || (shapeLen sh Diamonds == 4 && shapeLen sh Clubs == 4)
+    && ( (shSpades sh == 4 && shHearts sh == 4)
+           || (shDiamonds sh == 4 && shClubs sh == 4)
        )
 
 is4432SameShape :: Shape -> Bool
 is4432SameShape sh =
   sortedLens sh == [4, 4, 3, 2]
-    && ( (shapeLen sh Spades == 4 && shapeLen sh Diamonds == 4)
-           || (shapeLen sh Hearts == 4 && shapeLen sh Clubs == 4)
+    && ( (shSpades sh == 4 && shDiamonds sh == 4)
+           || (shHearts sh == 4 && shClubs sh == 4)
        )
 
 showDoubleton :: RelaySystem
 showDoubleton =
   options
-    [ tell_ "2 spades" (const (fromPred (\sh -> shapeLen sh Spades == 2)))
-    , tell_ "2 clubs" (const (fromPred (\sh -> shapeLen sh Clubs == 2)))
-    , tell_ "2 diamonds" (const (fromPred (\sh -> shapeLen sh Diamonds == 2)))
-    , tell "2 hearts" (const (fromPred (\sh -> shapeLen sh Hearts == 2))) Nothing [] "" True
+    [ tell_ "2 spades" (const (shapePred (\sh -> shSpades sh == 2)))
+    , tell_ "2 clubs" (const (shapePred (\sh -> shClubs sh == 2)))
+    , tell_ "2 diamonds" (const (shapePred (\sh -> shDiamonds sh == 2)))
+    , tell "2 hearts" (const (shapePred (\sh -> shHearts sh == 2))) Nothing [] "" True
     ]
 
 balanced4333Minor :: RelaySystem
 balanced4333Minor =
   options
-    [ tell_ "3334" (const (fromPred (== (3, 3, 3, 4))))
-    , tell "3343" (const (fromPred (== (3, 3, 4, 3)))) Nothing [] "" True
+    [ tell_ "3334" (const (shapePred (== Shape 3 3 3 4)))
+    , tell "3343" (const (shapePred (== Shape 3 3 4 3))) Nothing [] "" True
     ]
 
 balanced4333Major :: RelaySystem
 balanced4333Major =
   options
-    [ tell_ "3433" (const (fromPred (== (3, 4, 3, 3))))
-    , tell "4333" (const (fromPred (== (4, 3, 3, 3)))) Nothing [] "" True
+    [ tell_ "3433" (const (shapePred (== Shape 3 4 3 3)))
+    , tell "4333" (const (shapePred (== Shape 4 3 3 3))) Nothing [] "" True
     ]
 
 -- ---------------------------------------------------------------------------
@@ -493,7 +519,7 @@ tosrSystem =
       then_
         ( tell
             "positive with spades"
-            ( const $ fromPred $ \sh ->
+            ( const $ shapePred $ \sh ->
                 is1SuitedWith Spades sh
                   || is2SuitedPair Spades Hearts sh
                   || is2SuitedPair Spades Diamonds sh
@@ -510,7 +536,7 @@ tosrSystem =
                 [ then_
                     ( tell
                         "also hearts"
-                        (const $ fromPred (\sh -> is2SuitedPair Spades Hearts sh || isBothMajors3Suiter sh))
+                        (const $ shapePred (\sh -> is2SuitedPair Spades Hearts sh || isBothMajors3Suiter sh))
                         (Just (const [Spades, Hearts]))
                         []
                         ""
@@ -520,7 +546,7 @@ tosrSystem =
                         ( then_
                             ( tell
                                 "3-suiter with both majors"
-                                (const $ fromPred isBothMajors3Suiter)
+                                (const $ shapePred isBothMajors3Suiter)
                                 (Just (const [Spades, Hearts]))
                                 ["3-suiter"]
                                 ""
@@ -533,7 +559,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "also diamonds (♠+♦)"
-                        (const $ fromPred (is2SuitedPair Spades Diamonds))
+                        (const $ shapePred (is2SuitedPair Spades Diamonds))
                         (Just (const [Spades, Diamonds]))
                         []
                         ""
@@ -543,7 +569,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "also clubs, not reverser (♠+♣)"
-                        (const $ fromPred (\sh -> is2SuitedPair Spades Clubs sh && not (isReverser Spades Clubs sh)))
+                        (const $ shapePred (\sh -> is2SuitedPair Spades Clubs sh && not (isReverser Spades Clubs sh)))
                         (Just (const [Spades, Clubs]))
                         []
                         ""
@@ -553,7 +579,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "reverser (5+♣, 4♠)"
-                        (const $ fromPred (isReverser Spades Clubs))
+                        (const $ shapePred (isReverser Spades Clubs))
                         (Just (const [Clubs, Spades]))
                         ["2-suiter", "reverser"]
                         ""
@@ -566,7 +592,7 @@ tosrSystem =
                 then_
                   ( tell
                       "1-suited spades"
-                      (const $ fromPred (is1SuitedWith Spades))
+                      (const $ shapePred (is1SuitedWith Spades))
                       (Just (const [Spades]))
                       ["1-suiter"]
                       ""
@@ -580,14 +606,14 @@ tosrSystem =
       then_
         ( tell_
             "balanced or both reds"
-            (const $ fromPred (\sh -> isBalanced sh || is2SuitedPair Hearts Diamonds sh))
+            (const $ shapePred (\sh -> isBalanced sh || is2SuitedPair Hearts Diamonds sh))
         )
         ( zoomTo
             ( options
                 [ then_
                     ( tell
                         "both reds (♥+♦)"
-                        (const $ fromPred (is2SuitedPair Hearts Diamonds))
+                        (const $ shapePred (is2SuitedPair Hearts Diamonds))
                         (Just (const [Hearts, Diamonds]))
                         []
                         ""
@@ -597,7 +623,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "4432 same color or 4333 with 4m"
-                        (const $ fromPred (\sh -> is4432SameColor sh || sh `elem` [(3, 3, 4, 3), (3, 3, 3, 4)]))
+                        (const $ shapePred (\sh -> is4432SameColor sh || sh `elem` [Shape 3 3 4 3, Shape 3 3 3 4]))
                         Nothing
                         ["balanced"]
                         ""
@@ -607,7 +633,7 @@ tosrSystem =
                         ( then_
                             ( tell
                                 "4333 with 4m"
-                                (const $ fromPred (\sh -> sh `elem` [(3, 3, 4, 3), (3, 3, 3, 4)]))
+                                (const $ shapePred (\sh -> sh `elem` [Shape 3 3 4 3, Shape 3 3 3 4]))
                                 Nothing
                                 ["balanced", "4333"]
                                 ""
@@ -619,7 +645,7 @@ tosrSystem =
                             then_
                               ( tell
                                   "4432 same color"
-                                  (const $ fromPred is4432SameColor)
+                                  (const $ shapePred is4432SameColor)
                                   Nothing
                                   ["balanced", "4432"]
                                   ""
@@ -631,7 +657,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "4432 same rank"
-                        (const $ fromPred is4432SameRank)
+                        (const $ shapePred is4432SameRank)
                         Nothing
                         ["balanced", "4432"]
                         ""
@@ -641,7 +667,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "4333 with 4M"
-                        (const $ fromPred (\sh -> sh `elem` [(4, 3, 3, 3), (3, 4, 3, 3)]))
+                        (const $ shapePred (\sh -> sh `elem` [Shape 4 3 3 3, Shape 3 4 3 3]))
                         Nothing
                         ["balanced", "4333"]
                         ""
@@ -654,7 +680,7 @@ tosrSystem =
                 then_
                   ( tell
                       "4432 same shape"
-                      (const $ fromPred is4432SameShape)
+                      (const $ shapePred is4432SameShape)
                       Nothing
                       ["balanced", "4432"]
                       ""
@@ -668,7 +694,7 @@ tosrSystem =
       then_
         ( tell
             "positive with hearts"
-            (const $ fromPred (\sh -> is1SuitedWith Hearts sh || is2SuitedPair Hearts Clubs sh))
+            (const $ shapePred (\sh -> is1SuitedWith Hearts sh || is2SuitedPair Hearts Clubs sh))
             (Just (const [Hearts]))
             []
             ""
@@ -679,7 +705,7 @@ tosrSystem =
                 [ then_
                     ( tell
                         "also clubs, not reverser (♥+♣)"
-                        (const $ fromPred (\sh -> is2SuitedPair Hearts Clubs sh && not (isReverser Hearts Clubs sh)))
+                        (const $ shapePred (\sh -> is2SuitedPair Hearts Clubs sh && not (isReverser Hearts Clubs sh)))
                         (Just (const [Hearts, Clubs]))
                         []
                         ""
@@ -689,7 +715,7 @@ tosrSystem =
                 , then_
                     ( tell
                         "reverser (5+♣, 4♥)"
-                        (const $ fromPred (isReverser Hearts Clubs))
+                        (const $ shapePred (isReverser Hearts Clubs))
                         (Just (const [Clubs, Hearts]))
                         ["2-suiter", "reverser"]
                         ""
@@ -702,7 +728,7 @@ tosrSystem =
                 then_
                   ( tell
                       "1-suited hearts"
-                      (const $ fromPred (is1SuitedWith Hearts))
+                      (const $ shapePred (is1SuitedWith Hearts))
                       (Just (const [Hearts]))
                       ["1-suiter"]
                       ""
@@ -716,7 +742,7 @@ tosrSystem =
       then_
         ( tell
             "positive with diamonds"
-            (const $ fromPred (\sh -> is1SuitedWith Diamonds sh || isBothMinors3Suiter sh))
+            (const $ shapePred (\sh -> is1SuitedWith Diamonds sh || isBothMinors3Suiter sh))
             (Just (const [Diamonds]))
             []
             ""
@@ -726,7 +752,7 @@ tosrSystem =
             ( then_
                 ( tell
                     "3-suiter with both minors"
-                    (const $ fromPred isBothMinors3Suiter)
+                    (const $ shapePred isBothMinors3Suiter)
                     (Just (const [Diamonds, Clubs]))
                     ["3-suiter"]
                     ""
@@ -738,7 +764,7 @@ tosrSystem =
                 then_
                   ( tell
                       "1-suited diamonds"
-                      (const $ fromPred (is1SuitedWith Diamonds))
+                      (const $ shapePred (is1SuitedWith Diamonds))
                       (Just (const [Diamonds]))
                       ["1-suiter"]
                       ""
@@ -752,7 +778,7 @@ tosrSystem =
       then_
         ( tell
             "1-suited clubs"
-            (const $ fromPred (is1SuitedWith Clubs))
+            (const $ shapePred (is1SuitedWith Clubs))
             (Just (const [Clubs]))
             ["1-suiter"]
             ""

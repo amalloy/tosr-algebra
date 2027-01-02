@@ -1,15 +1,7 @@
--- | Core algebra for describing bridge relay systems.
+-- | Core types and combinators for describing bridge relay systems.
 --
--- Grounded in a finite, exact denotational model:
---
--- @
---   Shape     = (Int, Int, Int, Int)   -- (S, H, D, C), summing to 13
---   Knowledge = Set Shape              -- subset of the 560-shape universe
--- @
---
--- All laws from @algebra.txt@ hold by construction:
--- 'combine' is intersection, 'eitherK' is union, 'deny' is complement,
--- 'clueless' is the full 560-shape universe, and 'impossible' is empty.
+-- Grounded directly in the finite set of 560 exact bridge shapes
+-- (@Shape@ with @S + H + D + C = 13@).
 module Tosr.Algebra
   ( -- * Bridge primitives
     Suit (..)
@@ -32,32 +24,13 @@ module Tosr.Algebra
   , parseBid
   , nextRelay
 
-    -- * Knowledge algebra
-  , Knowledge (..)
-  , clueless
-  , impossible
-  , combine
-  , fromPred
-  , isImpossible
-  , isExact
-  , knowledgeSize
-
-    -- * Range algebra
-  , Range (..)
-  , unlimited
-  , invalidRange
-  , exactly
-  , atLeast
-  , atMost
-  , tighten
-  , hasRange
-
     -- * Context & RelaySystem AST
   , Context (..)
   , emptyContext
   , unshown
   , refineContext
   , RelaySystem (..)
+  , shapePred
   , tell
   , tell_
   , then_
@@ -82,11 +55,11 @@ module Tosr.Algebra
   , flattenTrie
   ) where
 
-import Control.Applicative (liftA2)
 import Data.Char (digitToInt, isDigit, toUpper)
 import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -227,100 +200,32 @@ nextRelay b =
     cand          -> cand
 
 -- ---------------------------------------------------------------------------
--- Knowledge algebra (finite-set semantics over the 560-shape universe)
--- ---------------------------------------------------------------------------
-
-newtype Knowledge = Knowledge { unKnowledge :: Set Shape }
-  deriving (Eq, Ord, Show)
-
-clueless :: Knowledge
-clueless = Knowledge universe
-
-impossible :: Knowledge
-impossible = Knowledge Set.empty
-
-combine :: Knowledge -> Knowledge -> Knowledge
-combine (Knowledge a) (Knowledge b) = Knowledge (Set.intersection a b)
-
-fromPred :: (Shape -> Bool) -> Knowledge
-fromPred p = Knowledge (Set.filter p universe)
-
-isImpossible :: Knowledge -> Bool
-isImpossible (Knowledge s) = Set.null s
-
-isExact :: Knowledge -> Bool
-isExact (Knowledge s) = Set.size s == 1
-
-knowledgeSize :: Knowledge -> Int
-knowledgeSize (Knowledge s) = Set.size s
-
--- ---------------------------------------------------------------------------
--- Range algebra (from algebra.txt)
--- ---------------------------------------------------------------------------
-
-data Range = Range !Int !Int
-  deriving (Eq, Ord, Show)
-
-unlimited :: Range
-unlimited = Range 0 13
-
-invalidRange :: Range
-invalidRange = Range 14 (-1)
-
-isInvalidRange :: Range -> Bool
-isInvalidRange (Range lo hi) = lo > hi
-
-isUnlimitedRange :: Range -> Bool
-isUnlimitedRange (Range lo hi) = lo <= 0 && hi >= 13
-
-exactly :: Int -> Range
-exactly n = Range n n
-
-atLeast :: Int -> Range
-atLeast n = Range n 13
-
-atMost :: Int -> Range
-atMost n = Range 0 n
-
-tighten :: Range -> Range -> Range
-tighten r1@(Range lo1 hi1) r2@(Range lo2 hi2)
-  | isInvalidRange r1 || isInvalidRange r2 = invalidRange
-  | lo > hi                                = invalidRange
-  | otherwise                              = Range lo hi
-  where
-    lo = max lo1 lo2
-    hi = min hi1 hi2
-
-hasRange :: Range -> Suit -> Knowledge
-hasRange r s
-  | isInvalidRange r   = impossible
-  | isUnlimitedRange r = clueless
-  | Range lo hi <- r   = fromPred (\sh -> let n = shapeLen sh s in lo <= n && n <= hi)
-
--- ---------------------------------------------------------------------------
 -- Context: semantic role tracking for Symmetric Relay reuse
 -- ---------------------------------------------------------------------------
 
 data Context = Context
-  { ctxKnowledge :: !Knowledge
-  , ctxShown     :: ![Suit]      -- ^ Suits in semantic role order (primary first)
-  , ctxTags      :: !(Set String)
+  { ctxShapes :: !(Set Shape)
+  , ctxShown  :: ![Suit]      -- ^ Suits in semantic role order (primary first)
+  , ctxTags   :: !(Set String)
   }
   deriving (Eq, Show)
 
 emptyContext :: Context
-emptyContext = Context clueless [] Set.empty
+emptyContext = Context universe [] Set.empty
 
 -- | Unshown suits ordered HIGH to LOW (S, H, D, C).
 unshown :: Context -> [Suit]
 unshown ctx = filter (`notElem` ctxShown ctx) suitsHighToLow
 
-refineContext :: Knowledge -> Maybe [Suit] -> [String] -> Context -> Context
-refineContext k mShown addTags ctx =
+shapePred :: (Shape -> Bool) -> Set Shape
+shapePred p = Set.filter p universe
+
+refineContext :: Set Shape -> Maybe [Suit] -> [String] -> Context -> Context
+refineContext shs mShown addTags ctx =
   ctx
-    { ctxKnowledge = combine (ctxKnowledge ctx) k
-    , ctxShown     = maybe (ctxShown ctx) id mShown
-    , ctxTags      = Set.union (ctxTags ctx) (Set.fromList addTags)
+    { ctxShapes = Set.intersection (ctxShapes ctx) shs
+    , ctxShown  = maybe (ctxShown ctx) id mShown
+    , ctxTags   = Set.union (ctxTags ctx) (Set.fromList addTags)
     }
 
 -- ---------------------------------------------------------------------------
@@ -339,19 +244,19 @@ data RelaySystem = RelaySystem
 
 tell
   :: String
-  -> (Context -> Knowledge)
+  -> (Context -> Set Shape)
   -> Maybe (Context -> [Suit])
   -> [String]
   -> String
   -> Bool
   -> RelaySystem
-tell label mkPred mShownFn addTags note zoomCtrl =
+tell label mkShapes mShownFn addTags note zoomCtrl =
   RelaySystem
     { rsLabel = label
     , rsEvalCtx = \ctx ->
-        let k   = mkPred ctx
+        let shs = mkShapes ctx
             mSh = ($ ctx) <$> mShownFn
-         in refineContext k mSh addTags ctx
+         in refineContext shs mSh addTags ctx
     , rsBranches = []
     , rsZoom = Nothing
     , rsZoomControls = zoomCtrl
@@ -359,8 +264,8 @@ tell label mkPred mShownFn addTags note zoomCtrl =
     , rsNote = note
     }
 
-tell_ :: String -> (Context -> Knowledge) -> RelaySystem
-tell_ label mkPred = tell label mkPred Nothing [] "" False
+tell_ :: String -> (Context -> Set Shape) -> RelaySystem
+tell_ label mkShapes = tell label mkShapes Nothing [] "" False
 
 then_ :: RelaySystem -> RelaySystem -> RelaySystem
 then_ hd body =
@@ -414,7 +319,7 @@ data AuctionOutcome = AuctionOutcome
   { aoBids         :: ![Bid]
   , aoContext      :: !Context
   , aoLabels       :: ![String]
-  , aoBidLabels    :: ![(Bid, [String])]   -- ^ Per-bid labels (zoomed bids carry multiple!)
+  , aoBidLabels    :: ![(Bid, [String])]   -- ^ Per-bid labels (zoomed bids carry multiple)
   , aoNote         :: !String
   , aoZoomControls :: !Bool
   }
@@ -427,16 +332,16 @@ formatAuction :: [Bid] -> String
 formatAuction = intercalate " - " . map formatBid
 
 expandSystem :: RelaySystem -> [AuctionOutcome]
-expandSystem root = go root emptyContext [Bid 1 C] (Bid 1 H) [] [] [] False
+expandSystem root = go root emptyContext [Bid 1 (Suited Clubs)] (Bid 1 (Suited Hearts)) [] [] [] False
   where
     go node ctx prefix startBid labels bidLabels pending includeRelay =
-      let curCtx    = rsEvalCtx node ctx
-          nodeLbls  = if null (rsLabel node) then [] else [rsLabel node]
-          curLabels = labels ++ nodeLbls
+      let curCtx     = rsEvalCtx node ctx
+          nodeLbls   = if null (rsLabel node) then [] else [rsLabel node]
+          curLabels  = labels ++ nodeLbls
           curPending = pending ++ nodeLbls
        in if null (rsBranches node) && isNothing (rsZoom node)
             then
-              if isImpossible (ctxKnowledge curCtx)
+              if Set.null (ctxShapes curCtx)
                 then []
                 else
                   let finalBidLabels =
@@ -453,13 +358,12 @@ expandSystem root = go root emptyContext [Bid 1 C] (Bid 1 H) [] [] [] False
                           }
                       ]
             else
-              let -- Flush pending labels onto the most recent responder bid when we hit a relay
-                  (curPrefix, curBid, flushedBidLabels, nextPending) =
+              let (curPrefix, curBid, flushedBidLabels, nextPending) =
                     if includeRelay && not (rsSkipRelay node)
                       then
-                        let r        = nextRelay (last prefix)
-                            flushed  = bidLabels ++ [(last prefix, curPending)]
-                            withRel  = flushed ++ [(r, [])]
+                        let r       = nextRelay (last prefix)
+                            flushed = bidLabels ++ [(last prefix, curPending)]
+                            withRel = flushed ++ [(r, [])]
                          in (prefix ++ [r], shiftBid 1 r, withRel, [])
                       else (prefix, startBid, bidLabels, curPending)
                   branchResults =
@@ -476,9 +380,6 @@ expandSystem root = go root emptyContext [Bid 1 C] (Bid 1 H) [] [] [] False
                          in go z curCtx curPrefix zStart curLabels flushedBidLabels nextPending False
                in branchResults ++ zoomResults
 
-    isNothing Nothing = True
-    isNothing (Just _) = False
-
 data RelayIndex = RelayIndex
   { riOutcomes  :: ![AuctionOutcome]
   , riByShape   :: !(Map Shape [AuctionOutcome])
@@ -494,7 +395,7 @@ buildIndex root =
           (++)
           [ (sh, [o])
           | o <- outcomes
-          , sh <- Set.toList (unKnowledge (ctxKnowledge (aoContext o)))
+          , sh <- Set.toList (ctxShapes (aoContext o))
           ]
    in RelayIndex outcomes bySh byAuc
 
@@ -511,7 +412,7 @@ overlappingShapes :: RelayIndex -> Map Shape [AuctionOutcome]
 overlappingShapes idx = Map.filter (\xs -> length xs > 1) (riByShape idx)
 
 ambiguousOutcomes :: RelayIndex -> [AuctionOutcome]
-ambiguousOutcomes idx = filter (\o -> knowledgeSize (ctxKnowledge (aoContext o)) > 1) (riOutcomes idx)
+ambiguousOutcomes idx = filter (\o -> Set.size (ctxShapes (aoContext o)) > 1) (riOutcomes idx)
 
 -- ---------------------------------------------------------------------------
 -- Compact Auction Trie (deduplicates shared prefixes and bid meanings)
@@ -542,7 +443,7 @@ buildTrie root =
     insertOutcome :: AuctionTrie -> AuctionOutcome -> AuctionTrie
     insertOutcome tr o =
       let edges  = aoBidLabels o
-          shapes = sort (Set.toList (unKnowledge (ctxKnowledge (aoContext o))))
+          shapes = sort (Set.toList (ctxShapes (aoContext o)))
        in goInsert tr edges shapes (aoNote o) (aoZoomControls o)
 
     goInsert :: AuctionTrie -> [(Bid, [String])] -> [Shape] -> String -> Bool -> AuctionTrie
@@ -561,9 +462,9 @@ buildTrie root =
        in tr { trChildren = Map.insert b updated (trChildren tr) }
 
 -- | Flatten a trie back into @(bids, labels, shapes, note, zoomControls)@ tuples
--- (used by the @trie/roundtrip@ law test).
+-- (used by the @trie/roundtrip@ test).
 flattenTrie :: AuctionTrie -> [([Bid], [String], [Shape], String, Bool)]
-flattenTrie = go [Bid 1 C] []
+flattenTrie = go [Bid 1 (Suited Clubs)] []
   where
     go prefix labels tr
       | Map.null (trChildren tr) && not (null (trShapes tr)) =
