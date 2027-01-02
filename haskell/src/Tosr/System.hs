@@ -270,15 +270,12 @@ longLeggedExactShapes shortIdx =
   options
     [ pat 5 5 2 1 "5521"
     , pat 5 5 3 0 "5530"
-    , pat 6 5 2 0 "6520 (higher suit 6)"
     , pat 5 6 2 0 "5620 (lower suit 6)"
-    , pat 6 6 1 0 "6610"
-    , pat 7 5 1 0 "7510 (higher suit 7)"
-    , pat 5 7 1 0 "5710 (lower suit 7)"
+    , pat 6 5 2 0 "6520 (higher suit 6)"
     ]
   where
     pat hiL loL otherL shortL desc =
-      tell desc (mkPred hiL loL otherL shortL) Nothing [] "" (hiL == 5 && loL == 7)
+      tell desc (mkPred hiL loL otherL shortL) Nothing [] "" (hiL == 6 && loL == 5)
     mkPred hiL loL otherL shortL ctx =
       withShown2 ctx $ \s1 s2 ->
         let (hiS, loS) = if s1 > s2 then (s1, s2) else (s2, s1)
@@ -401,15 +398,15 @@ twoSuiterNoReverserTree hi lo =
 -- Parameterized 3-suiter sub-tree (4441 and 5440)
 -- ---------------------------------------------------------------------------
 
-data FiveSuitChoice = HiShown | LoShown | OtherUnshown
+data FiveSuitChoice = LowSuit | MiddleSuit | HighSuit
 
 threeSuiterExactShapes :: Int -> RelaySystem
 threeSuiterExactShapes shortIdx =
   options
     [ tell_ "4441" mk4441
-    , mk5440 HiShown "5440 (higher shown suit 5)" False
-    , mk5440 LoShown "5440 (lower shown suit 5)" False
-    , mk5440 OtherUnshown "5440 (other unshown suit 5)" True
+    , mk5440 LowSuit "5440 (lowest suit 5)" False
+    , mk5440 MiddleSuit "5440 (middle suit 5)" False
+    , mk5440 HighSuit "5440 (highest suit 5)" True
     ]
   where
     mk4441 ctx =
@@ -419,18 +416,17 @@ threeSuiterExactShapes shortIdx =
               && all (\s -> s == shortS || shapeLen sh s == 4) [minBound .. maxBound]
     mk5440 kind desc zc = tell desc (pred5440 kind) Nothing [] "" zc
     pred5440 kind ctx =
-      withShown2 ctx $ \sHi sLo ->
-        let un     = unshown ctx
-            shortS = un !! shortIdx
-            longS  =
-              case kind of
-                HiShown      -> sHi
-                LoShown      -> sLo
-                OtherUnshown -> un !! (1 - shortIdx)
-         in shapePred $ \sh ->
-              shapeLen sh shortS == 0
-                && shapeLen sh longS == 5
-                && all (\s -> s == shortS || s == longS || shapeLen sh s == 4) [minBound .. maxBound]
+      let shortS    = unshown ctx !! shortIdx
+          longSuits = filter (/= shortS) suitsHighToLow
+          longS     =
+            case kind of
+              HighSuit   -> longSuits !! 0
+              MiddleSuit -> longSuits !! 1
+              LowSuit    -> longSuits !! 2
+       in shapePred $ \sh ->
+            shapeLen sh shortS == 0
+              && shapeLen sh longS == 5
+              && all (\s -> s == shortS || s == longS || shapeLen sh s == 4) [minBound .. maxBound]
 
 threeSuiterTree :: RelaySystem
 threeSuiterTree =

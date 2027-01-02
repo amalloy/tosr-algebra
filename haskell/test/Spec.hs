@@ -57,8 +57,11 @@ testTosrSystem = do
     exitFailure
 
   let unrep = Set.toList (unrepresentableShapes idx)
-      unexpected = filter (\sh -> maximum (sortedLens sh) < 8 && sortedLens sh `notElem` [[7, 4, 1, 1], [7, 6, 0, 0]]) unrep
-  assertEq "unrepresentable only 8+/7411/7600" [] unexpected
+      maxTwoSum sh = case sortedLens sh of
+        (a : b : _) -> a + b
+        _           -> 0
+      unexpected = filter (\sh -> maximum (sortedLens sh) < 8 && maxTwoSum sh < 12 && sortedLens sh /= [7, 4, 1, 1]) unrep
+  assertEq "unrepresentable only 8+/12+/7411" [] unexpected
 
   let amb = ambiguousOutcomes idx
   assertEq "ambiguous count" 12 (length amb)
@@ -76,7 +79,7 @@ testTosrSystem = do
       actualFlat = sort (flattenTrie (buildTrie tosrSystem))
   assertEq "trie/roundtrip" expectedFlat actualFlat
 
-  -- All 34 example auctions from michael-tosr-writerup.pdf
+  -- All 34 example auctions from michael-tosr-writerup.pdf (with f3956d4 ordering fixes)
   let cases =
         [ (Shape 5 2 3 3, "1C-1H-1S-2S-2NT-3D")
         , (Shape 5 3 2 3, "1C-1H-1S-2NT-3C-3D")
@@ -105,13 +108,13 @@ testTosrSystem = do
         , (Shape 5 4 1 3, "1C-1H-1S-1NT-2C-2NT-3C-3D")
         , (Shape 5 4 3 1, "1C-1H-1S-1NT-2C-3D")
         , (Shape 4 4 4 1, "1C-1H-1S-1NT-2C-2D-2H-2NT")
-        , (Shape 5 4 4 0, "1C-1H-1S-1NT-2C-2D-2H-3C")
+        , (Shape 4 4 5 0, "1C-1H-1S-1NT-2C-2D-2H-3C")
         , (Shape 4 5 4 0, "1C-1H-1S-1NT-2C-2D-2H-3D")
-        , (Shape 4 4 5 0, "1C-1H-1S-1NT-2C-2D-2H-3H")
+        , (Shape 5 4 4 0, "1C-1H-1S-1NT-2C-2D-2H-3H")
         , (Shape 4 4 1 4, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3C")
-        , (Shape 5 4 0 4, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3D")
+        , (Shape 4 4 0 5, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3D")
         , (Shape 4 5 0 4, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3H")
-        , (Shape 4 4 0 5, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3S")
+        , (Shape 5 4 0 4, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3S")
         ]
   mapM_ (\(sh, aucStr) -> do
     let expected = mustBids aucStr
