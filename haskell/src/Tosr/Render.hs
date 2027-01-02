@@ -7,7 +7,7 @@ module Tosr.Render
 
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
-import Tosr.Algebra
+import Tosr.Relay
 
 -- ---------------------------------------------------------------------------
 -- Zero-dependency JSON encoder (small & exact)
@@ -32,7 +32,7 @@ jsonList xs = "[" ++ intercalate "," xs ++ "]"
 -- | Serialize an 'AuctionTrie' compactly:
 --
 -- * @l@ : labels conveyed by this bid (omitted if empty)
--- * @n@ : extra note (omitted if empty)
+-- * @n@ : extra note (omitted if Nothing)
 -- * @z@ : @true@ if this leaf zooms straight into controls (omitted if false)
 -- * @s@ : exact shapes at a leaf (omitted for interior nodes)
 -- * @c@ : child nodes keyed by ASCII bid (omitted at leaves)
@@ -42,7 +42,7 @@ renderTrieJson tr = "{" ++ intercalate "," fields ++ "}"
     fields =
       concat
         [ [ "\"l\":" ++ jsonList (map jsonStr (trLabels tr)) | not (null (trLabels tr)) ]
-        , [ "\"n\":" ++ jsonStr (trNote tr) | not (null (trNote tr)) ]
+        , maybe [] (\n -> ["\"n\":" ++ jsonStr n]) (trNote tr)
         , [ "\"z\":true" | trZoomControls tr ]
         , [ "\"s\":" ++ jsonList (map (jsonStr . formatShape) (trShapes tr)) | not (null (trShapes tr)) ]
         , [ "\"c\":{"
@@ -370,7 +370,7 @@ generateTrainerHtml root =
         , "  for (const [bid, child] of Object.entries(node.c)) {"
         , "    walk(child, [...path, { bid, labels: child.l || [] }]);"
         , "  }"
-        , "})(TRIE, []);"
+        , "})(TRIE, [{ bid: '1C', labels: TRIE.l || [] }]);"
         , ""
         , "function normBid(tok) {"
         , "  let s = tok.trim().toUpperCase().replace('♣','C').replace('♦','D').replace('♥','H').replace('♠','S');"

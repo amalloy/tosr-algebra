@@ -1,12 +1,13 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.Foldable (traverse_)
 import Data.List (sort, sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..), comparing)
 import qualified Data.Set as Set
 import System.Exit (exitFailure)
-import Tosr.Algebra
+import Tosr.Relay
 import Tosr.System (tosrSystem)
 
 assertEq :: (Eq a, Show a) => String -> a -> a -> IO ()
@@ -37,7 +38,7 @@ testPrimitives = do
   assertEq "universe size" 560 (Set.size universe)
 
   -- Bid parsing & formatting round-trip
-  mapM_ (\i -> do
+  traverse_ (\i -> do
     let bid = bidFromIndex i
     assertEq ("parseBid ASCII " ++ formatBidAscii bid) (Right bid) (parseBid (formatBidAscii bid))
     assertEq ("parseBid sym " ++ formatBid bid) (Right bid) (parseBid (formatBid bid))
@@ -46,7 +47,7 @@ testPrimitives = do
   -- Relay skipping laws
   assertEq "relay/skip-3nt" (Bid 4 (Suited Clubs)) (nextRelay (Bid 3 (Suited Spades)))
   assertEq "relay/skip-6nt" (Bid 7 (Suited Clubs)) (nextRelay (Bid 6 (Suited Spades)))
-  mapM_ (\i -> let bid = bidFromIndex i in assertTrue "relay/monotonic" (nextRelay bid > bid)) [0 .. 33]
+  traverse_ (\i -> let bid = bidFromIndex i in assertTrue "relay/monotonic" (nextRelay bid > bid)) [0 .. 33]
 
 testTosrSystem :: IO ()
 testTosrSystem = do
@@ -65,7 +66,7 @@ testTosrSystem = do
 
   let amb = ambiguousOutcomes idx
   assertEq "ambiguous count" 12 (length amb)
-  mapM_ (\o -> do
+  traverse_ (\o -> do
     let pats = Set.fromList (map sortedLens (Set.toList (ctxShapes (aoContext o))))
     assertEq ("ambiguous pattern " ++ formatAuction (aoBids o)) (Set.singleton [7, 3, 2, 1]) pats
     ) amb
@@ -116,7 +117,7 @@ testTosrSystem = do
         , (Shape 4 5 0 4, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3H")
         , (Shape 5 4 0 4, "1C-1H-1S-1NT-2C-2D-2H-2S-2NT-3S")
         ]
-  mapM_ (\(sh, aucStr) -> do
+  traverse_ (\(sh, aucStr) -> do
     let expected = mustBids aucStr
         got = encodeShape idx sh
     assertEq ("encode " ++ formatShape sh) [expected] (map aoBids got)

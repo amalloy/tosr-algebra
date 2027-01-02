@@ -12,7 +12,7 @@ common warnings
 
 library
     import:           warnings
-    exposed-modules:  Tosr.Algebra
+    exposed-modules:  Tosr.Relay
                       Tosr.System
                       Tosr.Render
     build-depends:    base >= 4.17 && < 5
